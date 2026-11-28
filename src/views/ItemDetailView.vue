@@ -1,59 +1,54 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useItems } from '@/composables/useItems'
+import { useCart } from '@/composables/useCart'
+import { useToast } from '@/composables/useToast'
 
 const route = useRoute()
 const router = useRouter()
-const { currentItem: item, fetchItemById, isLoading } = useItems() 
+const { currentItem: item, fetchItemById, isLoading } = useItems()
+const { addToCart } = useCart()
+const toast = useToast()
 
-// 🎯 ระบบจัดการโหมดเช่า (ชั่วโมง, วัน, เดือน, ปี)
-const rentalMode = ref('daily') 
-const durationValue = ref(1) // ใช้ตัวแปรเดียวเก็บระยะเวลา
-const isAddingToCart = ref(false)
+const rentalMode = ref('daily')
+const durationValue = ref(1)
 const selectedImage = ref('')
 
-// รีเซ็ตระยะเวลาเมื่อเปลี่ยนโหมด
 watch(rentalMode, () => {
   durationValue.value = 1
 })
 
-// 🛡️ ข้อมูลสำรอง (Fallback)
-const defaultFeatures = [
-  { icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>', name: 'รับประกันคุณภาพ 100%' },
-  { icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>', name: 'ตรวจสอบสภาพก่อนส่งมอบ' }
-]
-
-// 🗓️ ระบบคำนวณวันที่
 const startDateObj = new Date()
 startDateObj.setDate(startDateObj.getDate() + 1)
 startDateObj.setHours(10, 0, 0, 0)
 
-const formatDate = (date) => {
-  return date.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + date.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.'
-}
+const formatDate = (date) =>
+  date.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }) +
+  ' ' +
+  date.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) +
+  ' น.'
 
-const startDisplay = computed(() => formatDate(startDateObj))
-
-const endDisplay = computed(() => {
-  const endDateObj = new Date(startDateObj)
-  if (rentalMode.value === 'hourly') endDateObj.setHours(endDateObj.getHours() + durationValue.value)
-  else if (rentalMode.value === 'daily') endDateObj.setDate(endDateObj.getDate() + durationValue.value)
-  else if (rentalMode.value === 'monthly') endDateObj.setMonth(endDateObj.getMonth() + durationValue.value)
-  else if (rentalMode.value === 'yearly') endDateObj.setFullYear(endDateObj.getFullYear() + durationValue.value)
-  return formatDate(endDateObj)
+const endDateObj = computed(() => {
+  const d = new Date(startDateObj)
+  if (rentalMode.value === 'hourly') d.setHours(d.getHours() + durationValue.value)
+  else if (rentalMode.value === 'daily') d.setDate(d.getDate() + durationValue.value)
+  else if (rentalMode.value === 'monthly') d.setMonth(d.getMonth() + durationValue.value)
+  else if (rentalMode.value === 'yearly') d.setFullYear(d.getFullYear() + durationValue.value)
+  return d
 })
 
-// 🧮 คำนวณราคาและส่วนลดอัจฉริยะ
+const startDisplay = computed(() => formatDate(startDateObj))
+const endDisplay = computed(() => formatDate(endDateObj.value))
+
 const pricing = computed(() => {
   if (!item.value) return { unit: 0, originalTotal: 0, discount: 0, net: 0, label: 'วัน' }
-  
   let unitPrice = 0
   let originalUnit = 0
   let label = 'วัน'
 
   if (rentalMode.value === 'hourly') {
-    unitPrice = item.value.price_hourly || Math.round(item.value.price_daily / 8)
+    unitPrice = item.value.price_hourly || Math.round(item.value.price_daily / 6)
     originalUnit = unitPrice
     label = 'ชม.'
   } else if (rentalMode.value === 'daily') {
@@ -62,275 +57,240 @@ const pricing = computed(() => {
     label = 'วัน'
   } else if (rentalMode.value === 'monthly') {
     originalUnit = item.value.price_daily * 30
-    unitPrice = originalUnit * 0.90 // ลด 10% เมื่อเช่ารายเดือน
+    unitPrice = Math.round(originalUnit * 0.9)
     label = 'เดือน'
-  } else if (rentalMode.value === 'yearly') {
+  } else {
     originalUnit = item.value.price_daily * 365
-    unitPrice = originalUnit * 0.75 // ลด 25% เมื่อเช่ารายปี
+    unitPrice = Math.round(originalUnit * 0.75)
     label = 'ปี'
   }
 
   const originalTotal = originalUnit * durationValue.value
-  const netTotal = unitPrice * durationValue.value
-  
-  return {
-    unit: unitPrice,
-    originalTotal: originalTotal,
-    discount: originalTotal - netTotal,
-    net: netTotal,
-    label: label
-  }
+  const net = unitPrice * durationValue.value
+  return { unit: unitPrice, originalTotal, discount: originalTotal - net, net, label }
 })
 
 const platformFee = 150
 const grandTotal = computed(() => pricing.value.net + platformFee)
 
 onMounted(async () => {
-  window.scrollTo(0, 0)
   if (route.params.id) {
-    await fetchItemById(route.params.id) 
-    if (item.value?.images?.length > 0) {
-      selectedImage.value = item.value.images[0]
-    }
+    await fetchItemById(route.params.id)
+    if (item.value?.images?.length) selectedImage.value = item.value.images[0]
   }
 })
 
-// 🛒 ฟังก์ชันบันทึกเข้า Cart
-const executeAddToCart = () => {
+const handleAddToCart = (goCheckout = false) => {
   if (!item.value) return
-  isAddingToCart.value = true
-  setTimeout(() => {
-    const newCartOrder = {
-      orderId: 'RN-' + Math.floor(100000 + Math.random() * 900000),
-      itemId: item.value.id,
-      itemTitle: item.value.title,
-      itemImage: selectedImage.value || 'https://images.unsplash.com/photo-1560958089-b8a1929cea89?w=800',
-      lenderName: item.value.lender?.first_name || 'ผู้ให้เช่า',
-      mode: rentalMode.value,
-      duration: durationValue.value,
-      durationText: `${durationValue.value} ${pricing.value.label}`,
-      startDateISO: startDateObj.toISOString(), 
-      endDateISO: new Date(startDateObj.getTime() + (pricing.value.net * 1000)).toISOString(), // Mock ISO สำหรับตัวอย่าง
-      pickupDate: startDisplay.value, 
-      returnDate: endDisplay.value,
-      netPrice: grandTotal.value,
-      totalPrice: grandTotal.value
-    }
-
-    const currentCart = JSON.parse(localStorage.getItem('rentall_cart') || '[]')
-    currentCart.push(newCartOrder)
-    localStorage.setItem('rentall_cart', JSON.stringify(currentCart))
-
-    isAddingToCart.value = false
-    router.push('/cart')
-  }, 800)
+  const order = {
+    orderId: 'RN-' + Math.floor(100000 + Math.random() * 900000),
+    itemId: item.value.id,
+    itemTitle: item.value.title,
+    itemImage: selectedImage.value || item.value.images?.[0] || '',
+    lenderName: item.value.lender?.first_name || 'ร้านค้า RentAll',
+    mode: rentalMode.value,
+    duration: durationValue.value,
+    durationText: `${durationValue.value} ${pricing.value.label}`,
+    startDateISO: startDateObj.toISOString(),
+    endDateISO: endDateObj.value.toISOString(),
+    pickupDate: startDisplay.value,
+    returnDate: endDisplay.value,
+    deposit: item.value.deposit || 1000,
+    netPrice: grandTotal.value,
+    totalPrice: grandTotal.value,
+  }
+  addToCart(order)
+  toast.success('เพิ่มสินค้าลงตะกร้าเรียบร้อยแล้ว')
+  if (goCheckout) router.push('/cart')
 }
 </script>
 
 <template>
-  <div class="bg-[#F8FAFC] min-h-screen font-sans pb-32">
-    
-    <!-- ⏳ สถานะกำลังโหลด -->
-    <div v-if="isLoading" class="flex flex-col items-center justify-center min-h-[70vh] text-slate-400">
-       <svg class="animate-spin h-10 w-10 mb-4 text-indigo-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-       <p class="font-bold">กำลังโหลดข้อมูลสินค้าแบบจัดเต็ม...</p>
-    </div>
-
-    <!-- ❌ ไม่พบสินค้า -->
-    <div v-else-if="!item" class="flex flex-col items-center justify-center min-h-[70vh] text-center px-4">
-       <div class="w-20 h-20 bg-slate-100 text-slate-300 rounded-full flex items-center justify-center mx-auto mb-4">
-          <svg class="w-10 h-10" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-       </div>
-       <h2 class="text-2xl font-black text-slate-800 mb-2">ไม่พบสินค้านี้</h2>
-       <p class="text-slate-500 mb-6 font-medium">สินค้าอาจถูกลบหรือหยุดการให้เช่าชั่วคราว</p>
-       <button @click="router.push('/search')" class="bg-indigo-600 text-white font-bold px-8 py-3 rounded-xl shadow-md hover:bg-indigo-700 transition">กลับไปหน้าค้นหาสินค้า</button>
-    </div>
-
-    <!-- 🟢 มีข้อมูลสินค้า -->
-    <div v-else class="max-w-[1300px] mx-auto px-4 md:px-10 py-8">
-      
-      <!-- Breadcrumb -->
-      <div class="text-[11px] md:text-xs font-bold text-slate-400 mb-6 flex items-center gap-2">
-        <RouterLink to="/" class="hover:text-indigo-600 transition">หน้าแรก</RouterLink>
-        <span>/</span>
-        <RouterLink :to="`/search?category=${item.category}`" class="hover:text-indigo-600 transition">{{ item.category }}</RouterLink>
-        <span>/</span>
-        <span class="text-slate-600">{{ item.title }}</span>
+  <div class="bg-slate-50 min-h-screen py-8 px-4 sm:px-6 lg:px-10">
+    <div class="max-w-[1240px] mx-auto">
+      <div class="mb-5">
+        <button @click="router.back()" class="text-sm font-semibold text-slate-600 hover:text-brand-900">
+          ← ย้อนกลับ
+        </button>
       </div>
 
-      <!-- หัวข้อสินค้า -->
-      <div class="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
-        <div>
-          <h1 class="text-3xl md:text-5xl font-black text-slate-900 leading-tight mb-3">{{ item.title }}</h1>
-          <div class="flex flex-wrap items-center gap-3 text-xs md:text-sm font-bold">
-            <span class="flex items-center gap-1 text-amber-600 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-100"><svg class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/></svg> {{ item.rating }} ({{ item.reviews_count || 12 }} รีวิว)</span>
-            <span class="flex items-center gap-1 text-slate-500"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg> {{ item.location }}</span>
-            <span class="text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md">ยืนยันตัวตนแล้ว</span>
-          </div>
-        </div>
+      <div v-if="isLoading" class="bg-white rounded-2xl border border-slate-200 p-16 text-center text-slate-500">
+        กำลังโหลดข้อมูลสินค้า...
       </div>
 
-      <!-- แกลเลอรีรูปภาพ -->
-      <div class="mb-10">
-        <div class="aspect-[16/9] md:aspect-[21/9] rounded-[2rem] overflow-hidden shadow-sm border border-slate-200 bg-slate-100 mb-4">
-          <img :src="selectedImage" class="w-full h-full object-cover transition duration-500 hover:scale-105 cursor-zoom-in" />
-        </div>
-        <div class="flex gap-3 overflow-x-auto scrollbar-hide pb-2" v-if="item.images && item.images.length > 1">
-          <img 
-            v-for="(img, idx) in item.images" :key="idx" 
-            :src="img" 
-            @click="selectedImage = img"
-            :class="['w-24 h-24 md:w-32 md:h-32 object-cover rounded-2xl cursor-pointer border-2 transition', selectedImage === img ? 'border-indigo-600 shadow-md' : 'border-transparent opacity-70 hover:opacity-100']" 
-          />
-        </div>
+      <div v-else-if="!item" class="bg-white rounded-2xl border border-slate-200 p-16 text-center">
+        <h1 class="text-xl font-bold text-slate-900 mb-2">ไม่พบสินค้าที่ต้องการ</h1>
+        <RouterLink to="/search" class="text-sm font-bold text-teal-700 hover:underline">กลับไปหน้าค้นหาสินค้า</RouterLink>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 md:gap-12">
-        <!-- ⬅️ ฝั่งซ้าย (รายละเอียดทั้งหมด) -->
-        <div class="lg:col-span-2 space-y-8">
-          
-          <!-- ผู้ให้เช่า -->
-          <div class="flex items-center gap-5 bg-white p-6 rounded-[2rem] border border-slate-200 shadow-[0_4px_20px_rgb(0,0,0,0.02)]">
-            <img :src="item.lender?.avatar_url || 'https://ui-avatars.com/api/?name=Lender'" class="w-16 h-16 rounded-full border-2 border-slate-100 object-cover shadow-sm" />
-            <div class="flex-grow">
-              <h3 class="font-black text-slate-900 text-lg">ปล่อยเช่าโดยคุณ {{ item.lender?.first_name || 'ผู้ให้เช่าใจดี' }}</h3>
-              <p class="text-xs text-slate-500 font-bold mt-1 flex items-center gap-3">
-                <span>ตอบกลับภายใน 1 ชม.</span>
-                <span class="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span> <span>ปล่อยเช่าสำเร็จ {{ item.lender?.rental_count || '15+' }} ครั้ง</span>
-              </p>
+      <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <!-- Left Gallery & Details -->
+        <div class="lg:col-span-7 space-y-6">
+          <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div class="aspect-[4/3] bg-slate-100">
+              <img :src="selectedImage || item.images?.[0]" :alt="item.title" class="w-full h-full object-cover" />
+            </div>
+            <div v-if="item.images && item.images.length > 1" class="flex gap-2.5 p-3 bg-slate-50 border-t border-slate-100">
+              <button
+                v-for="(img, idx) in item.images"
+                :key="idx"
+                @click="selectedImage = img"
+                :class="[
+                  'w-20 h-16 rounded-lg overflow-hidden border-2 transition',
+                  selectedImage === img ? 'border-teal-600' : 'border-transparent opacity-75 hover:opacity-100',
+                ]"
+              >
+                <img :src="img" :alt="`${item.title} ${idx + 1}`" class="w-full h-full object-cover" />
+              </button>
             </div>
           </div>
 
-          <!-- คุณสมบัติเด่น -->
-          <div class="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-200 shadow-[0_4px_20px_rgb(0,0,0,0.02)]">
-            <h3 class="text-xl font-black text-slate-800 mb-6">คุณสมบัติเด่น (Features)</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-y-4 gap-x-6">
-              <div v-for="(feat, index) in (item.features && item.features.length > 0 ? item.features : defaultFeatures)" :key="index" class="flex items-center gap-4 text-slate-700">
-                <div class="text-indigo-600 bg-indigo-50 p-3 rounded-2xl" v-html="feat.icon || defaultFeatures[0].icon"></div>
-                <span class="font-bold text-sm">{{ feat.name }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- รายละเอียดเต็ม -->
-          <div class="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-200 shadow-[0_4px_20px_rgb(0,0,0,0.02)] space-y-4">
-            <h3 class="text-xl font-black text-slate-800">รายละเอียดข้อมูลสินค้า</h3>
-            <div class="text-slate-600 font-medium leading-loose text-sm whitespace-pre-line">{{ item.description || 'ไม่มีรายละเอียดเพิ่มเติมจากผู้ให้เช่า' }}</div>
-          </div>
-
-          <!-- เงื่อนไขและนโยบาย -->
-          <div class="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-200 shadow-[0_4px_20px_rgb(0,0,0,0.02)]">
-            <h3 class="text-xl font-black text-slate-800 mb-6">นโยบายและเงื่อนไขการเช่า</h3>
-            <ul class="space-y-4 text-sm font-medium text-slate-600">
-              <li class="flex items-start gap-3">
-                <svg class="w-5 h-5 text-emerald-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                <span><strong>ยกเลิกฟรี:</strong> คุณสามารถยกเลิกการเช่าล่วงหน้าได้ฟรี 48 ชั่วโมงก่อนถึงกำหนดรับสินค้า</span>
-              </li>
-              <li class="flex items-start gap-3">
-                <svg class="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                <span><strong>เงินประกัน (มัดจำ):</strong> อาจมีการกันวงเงินในบัตรเครดิต 10-30% ของมูลค่าสินค้า และจะคืนให้ทันทีเมื่อส่งคืนสินค้าในสภาพเดิม</span>
-              </li>
-              <li class="flex items-start gap-3">
-                <svg class="w-5 h-5 text-indigo-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-                <span><strong>การรับประกันแพลตฟอร์ม:</strong> RentAll คุ้มครองผู้เช่าและผู้ให้เช่าด้วยระบบระงับข้อพิพาทและประกันความเสียหายวงเงินสูงสุด 100,000 บาท</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <!-- ➡️ ฝั่งขวา (วิดเจ็ตจองแบบเลือกได้ 4 โหมด) -->
-        <div class="lg:col-span-1 relative">
-          <div class="sticky top-28 bg-white rounded-[2.5rem] border border-slate-200 shadow-[0_20px_50px_rgba(0,0,0,0.08)] p-6 md:p-8 space-y-6">
-            
-            <div class="flex items-end gap-1.5">
-              <span class="text-4xl font-black text-slate-900">฿{{ pricing.unit.toLocaleString() }}</span>
-              <span class="text-slate-500 font-bold text-base mb-1">/ {{ pricing.label }}</span>
-            </div>
-            
-            <!-- ป้ายบอกส่วนลด (ถ้ามี) -->
-            <div v-if="rentalMode === 'monthly' || rentalMode === 'yearly'" class="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100 inline-block animate-pulse">
-              🎉 ราคานี้รวมส่วนลดพิเศษ {{ rentalMode === 'monthly' ? '10%' : '25%' }} สำหรับการเช่าระยะยาวแล้ว!
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 font-bold border border-teal-200">{{ item.category }}</span>
+              <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold border border-amber-200">★ {{ item.rating }} ({{ item.review_count || 12 }} รีวิว)</span>
+              <span class="text-slate-500 font-medium">พื้นที่: {{ item.location }}</span>
             </div>
 
-            <!-- Tab เลือกโหมด 4 แบบ -->
-            <div class="grid grid-cols-4 gap-1 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
-              <button @click="rentalMode = 'hourly'" :class="['py-2 text-[10px] md:text-xs font-bold rounded-xl transition', rentalMode==='hourly' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700']">ชม.</button>
-              <button @click="rentalMode = 'daily'" :class="['py-2 text-[10px] md:text-xs font-bold rounded-xl transition', rentalMode==='daily' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700']">วัน</button>
-              <button @click="rentalMode = 'monthly'" :class="['py-2 text-[10px] md:text-xs font-bold rounded-xl transition', rentalMode==='monthly' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700']">เดือน</button>
-              <button @click="rentalMode = 'yearly'" :class="['py-2 text-[10px] md:text-xs font-bold rounded-xl transition', rentalMode==='yearly' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700']">ปี</button>
+            <h1 class="text-2xl sm:text-3xl font-display font-bold text-brand-900 leading-snug">
+              {{ item.title }}
+            </h1>
+
+            <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+              {{ item.description }}
+            </p>
+
+            <div class="pt-4 border-t border-slate-100">
+              <h2 class="text-sm font-bold text-slate-900 mb-3">จุดเด่นและการรับประกันสินค้า</h2>
+              <ul class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-slate-700">
+                <li
+                  v-for="(feat, i) in item.features || ['ตรวจสภาพก่อนส่งมอบทุกครั้ง', 'สัญญาเช่าดิจิทัลคุ้มครองทั้งสองฝ่าย']"
+                  :key="i"
+                  class="flex items-center gap-2 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/80"
+                >
+                  <svg class="w-4 h-4 text-teal-600 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  <span>{{ feat }}</span>
+                </li>
+              </ul>
             </div>
 
-            <div class="bg-slate-50 p-4.5 rounded-2xl border border-slate-200 text-xs">
-              <div class="flex items-center gap-3 mb-3">
-                <div class="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-slate-500"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg></div>
-                <div><p class="font-bold text-slate-500 text-[10px]">วันและเวลารับของ</p><p class="font-black text-slate-800 text-sm">{{ startDisplay }}</p></div>
-              </div>
-              <div class="w-px h-4 bg-slate-300 ml-4 mb-3"></div>
+            <!-- Lender Info -->
+            <div class="pt-4 border-t border-slate-100 flex items-center justify-between">
               <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div>
-                <div><p class="font-bold text-indigo-400 text-[10px]">วันกำหนดคืน</p><p class="font-black text-indigo-700 text-sm">{{ endDisplay }}</p></div>
+                <img :src="item.lender?.avatar_url" :alt="item.lender?.first_name" class="w-11 h-11 rounded-xl border border-slate-200 object-cover" />
+                <div>
+                  <p class="text-sm font-bold text-slate-900">{{ item.lender?.first_name }}</p>
+                  <p class="text-xs text-slate-500">ปล่อยเช่าสำเร็จ {{ item.lender?.rental_count || 20 }}+ ครั้ง • ยืนยันตัวตนแล้ว</p>
+                </div>
               </div>
+              <span class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">Verified Lender</span>
             </div>
+          </div>
+        </div>
 
+        <!-- Right Booking Calculator -->
+        <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5 lg:sticky lg:top-32">
+          <div class="flex items-baseline justify-between pb-4 border-b border-slate-100">
             <div>
-              <div class="flex justify-between items-center mb-3">
-                <span class="text-xs font-bold text-slate-600">ระบุระยะเวลา</span>
-                <span class="text-sm font-black text-indigo-600 bg-indigo-50 px-3 py-1 rounded-lg border border-indigo-100">{{ durationValue }} {{ pricing.label }}</span>
-              </div>
-              <!-- อัปเดต Max ของ Slider ตามโหมด -->
-              <input v-if="rentalMode === 'hourly'" type="range" v-model.number="durationValue" min="1" max="24" class="w-full accent-indigo-600 cursor-pointer" />
-              <input v-else-if="rentalMode === 'daily'" type="range" v-model.number="durationValue" min="1" max="30" class="w-full accent-indigo-600 cursor-pointer" />
-              <input v-else-if="rentalMode === 'monthly'" type="range" v-model.number="durationValue" min="1" max="12" class="w-full accent-indigo-600 cursor-pointer" />
-              <input v-else-if="rentalMode === 'yearly'" type="range" v-model.number="durationValue" min="1" max="5" class="w-full accent-indigo-600 cursor-pointer" />
+              <span class="text-3xl font-display font-bold text-brand-900">฿{{ pricing.unit.toLocaleString() }}</span>
+              <span class="text-sm text-slate-500"> / {{ pricing.label }}</span>
             </div>
+            <span class="text-xs font-semibold text-slate-500">มัดจำ ฿{{ (item.deposit || 1000).toLocaleString() }} (คืนเมื่อส่งของ)</span>
+          </div>
 
-            <div class="pt-5 border-t border-slate-100 space-y-3 text-xs font-bold text-slate-600">
-              <div class="flex justify-between items-center">
-                <span>ค่าเช่าสุทธิ ({{ durationValue }} {{ pricing.label }})</span>
-                <span :class="{'line-through text-slate-400 font-medium': pricing.discount > 0}">฿{{ pricing.originalTotal.toLocaleString() }}</span>
-              </div>
-              <div v-if="pricing.discount > 0" class="flex justify-between items-center text-emerald-600">
-                <span>ส่วนลดแพ็กเกจระยะยาว</span>
-                <span>- ฿{{ pricing.discount.toLocaleString() }}</span>
-              </div>
-              <div class="flex justify-between items-center">
-                <span>ค่าบริการและดูแลระบบ</span>
-                <span>฿{{ platformFee }}</span>
-              </div>
-              <div class="flex justify-between items-end text-sm font-black text-slate-900 pt-3 border-t border-slate-200">
-                <span>ยอดชำระสุทธิ</span>
-                <span class="text-2xl text-indigo-600">฿{{ grandTotal.toLocaleString() }}</span>
-              </div>
+          <!-- Rental Mode Selector -->
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-2">รูปแบบระยะเวลาเช่า</label>
+            <div class="grid grid-cols-4 gap-2">
+              <button
+                v-for="m in [
+                  { id: 'hourly', label: 'รายชม.' },
+                  { id: 'daily', label: 'รายวัน' },
+                  { id: 'monthly', label: 'รายเดือน' },
+                  { id: 'yearly', label: 'รายปี' },
+                ]"
+                :key="m.id"
+                @click="rentalMode = m.id"
+                :class="[
+                  'btn-press py-2 rounded-xl text-xs font-bold border transition',
+                  rentalMode === m.id ? 'bg-brand-900 text-white border-brand-900' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100',
+                ]"
+              >
+                {{ m.label }}
+              </button>
             </div>
+          </div>
 
-            <button @click="executeAddToCart" :disabled="isAddingToCart" class="w-full bg-slate-900 text-white font-black py-4 rounded-2xl shadow-[0_10px_20px_rgba(0,0,0,0.15)] hover:bg-indigo-600 hover:-translate-y-1 transition-all duration-300 disabled:opacity-75 disabled:hover:translate-y-0 flex items-center justify-center gap-2">
-              <svg v-if="isAddingToCart" class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-              {{ isAddingToCart ? 'กำลังสร้างออเดอร์...' : 'เพิ่มลงตะกร้า' }}
+          <!-- Duration Stepper -->
+          <div class="flex items-center justify-between bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <span class="text-sm font-semibold text-slate-700">จำนวน ({{ pricing.label }})</span>
+            <div class="flex items-center gap-3">
+              <button
+                @click="durationValue = Math.max(1, durationValue - 1)"
+                class="btn-press w-9 h-9 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 hover:bg-slate-100"
+              >−</button>
+              <span class="w-8 text-center font-bold text-slate-900">{{ durationValue }}</span>
+              <button
+                @click="durationValue += 1"
+                class="btn-press w-9 h-9 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 hover:bg-slate-100"
+              >+</button>
+            </div>
+          </div>
+
+          <!-- Schedule Preview -->
+          <div class="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <div>
+              <p class="text-slate-500 font-medium">วันรับสินค้า</p>
+              <p class="font-bold text-slate-900 mt-0.5">{{ startDisplay }}</p>
+            </div>
+            <div>
+              <p class="text-slate-500 font-medium">วันคืนสินค้า</p>
+              <p class="font-bold text-slate-900 mt-0.5">{{ endDisplay }}</p>
+            </div>
+          </div>
+
+          <!-- Price Breakdown -->
+          <div class="space-y-2 text-sm pt-2 border-t border-slate-100">
+            <div class="flex justify-between text-slate-600">
+              <span>ค่าเช่า ({{ durationValue }} {{ pricing.label }})</span>
+              <span>฿{{ pricing.originalTotal.toLocaleString() }}</span>
+            </div>
+            <div v-if="pricing.discount > 0" class="flex justify-between text-emerald-700 font-medium">
+              <span>ส่วนลดเช่าระยะยาว</span>
+              <span>-฿{{ pricing.discount.toLocaleString() }}</span>
+            </div>
+            <div class="flex justify-between text-slate-600">
+              <span>ค่าธรรมเนียมแพลตฟอร์ม & สัญญาดิจิทัล</span>
+              <span>฿{{ platformFee.toLocaleString() }}</span>
+            </div>
+            <div class="flex justify-between items-baseline pt-3 border-t border-slate-200 font-bold text-brand-900 text-base">
+              <span>ยอดชำระสุทธิ</span>
+              <span class="text-2xl font-display text-teal-700">฿{{ grandTotal.toLocaleString() }}</span>
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <button
+              @click="handleAddToCart(false)"
+              class="btn-press flex-1 py-3.5 rounded-xl border border-brand-900 text-brand-900 hover:bg-brand-50 font-bold text-sm"
+            >
+              เพิ่มลงตะกร้า
+            </button>
+            <button
+              @click="handleAddToCart(true)"
+              class="btn-press flex-1 py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-sm"
+            >
+              เช่าสินค้าทันที
             </button>
           </div>
+
+          <p class="text-[11px] text-slate-500 text-center">
+            การจองอยู่ภายใต้ <RouterLink to="/policy?tab=rental" class="text-teal-700 font-semibold underline">นโยบายการเช่าและการคืนสินค้า</RouterLink> ของ RentAll
+          </p>
         </div>
       </div>
-    </div>
-    
-    <!-- 📱 Mobile Floating Bar -->
-    <div v-if="!isLoading && item" class="lg:hidden fixed bottom-0 left-0 w-full bg-white border-t border-slate-200 px-5 py-4 flex justify-between items-center z-40 shadow-[0_-10px_30px_rgba(0,0,0,0.08)] pb-safe">
-      <div>
-        <p class="text-xl font-black text-slate-900">
-          ฿{{ grandTotal.toLocaleString() }} <span class="text-[10px] text-slate-500 font-medium uppercase">สุทธิ</span>
-        </p>
-        <p class="text-[11px] font-bold text-indigo-600 mt-0.5">
-          เช่า {{ durationValue }} {{ pricing.label }}
-        </p>
-      </div>
-      <button @click="executeAddToCart" :disabled="isAddingToCart" class="bg-slate-900 text-white font-bold px-8 py-3.5 rounded-xl text-sm shadow-lg">
-        {{ isAddingToCart ? 'รอสักครู่...' : 'จองเลย' }}
-      </button>
     </div>
   </div>
 </template>
-
-<style scoped>
-.scrollbar-hide::-webkit-scrollbar { display: none; }
-.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
-.pb-safe { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem); }
-</style>

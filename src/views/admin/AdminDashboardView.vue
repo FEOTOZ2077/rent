@@ -1,270 +1,358 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
-import { supabase } from '@/composables/useAuth'
+import { ref, computed, onMounted } from 'vue'
+import { useAuth } from '@/composables/useAuth'
+import { useItems } from '@/composables/useItems'
+import { useBookings } from '@/composables/useBookings'
+import { useToast } from '@/composables/useToast'
 
-const activeTab = ref('users') 
+const {
+  getAllUsers,
+  updateUserRole,
+  toggleUserSuspend,
+  getKycApplications,
+  reviewKycApplication,
+} = useAuth()
+const { items: allItems, fetchAllItems, toggleItemActive, deleteItem } = useItems()
+const { bookings: allBookings, fetchAllBookings } = useBookings()
+const toast = useToast()
+
+const activeTab = ref('kyc')
 const allUsers = ref([])
-const allItems = ref([])
-const allBookings = ref([])
+const kycApps = ref([])
+const userSearch = ref('')
 const isLoading = ref(true)
 
-onMounted(async () => {
+const loadDashboard = async () => {
   isLoading.value = true
-  // 1. ดึง Users ทั้งหมด
-  const { data: users } = await supabase.from('profiles').select('*').order('created_at', { ascending: false })
-  allUsers.value = users || []
-
-  // 2. ดึง Items
-  const { data: items } = await supabase.from('items').select('*, lender:profiles!items_lender_id_fkey(first_name, email)').order('created_at', { ascending: false })
-  allItems.value = items || []
-
-  // 3. ดึง Bookings
-  const { data: bookings } = await supabase.from('bookings').select('*, item:items!inner(title), renter:profiles!bookings_renter_id_fkey(email)').order('created_at', { ascending: false })
-  allBookings.value = bookings || []
-  
+  const [users, apps] = await Promise.all([
+    getAllUsers(),
+    getKycApplications(),
+    fetchAllItems(),
+    fetchAllBookings(),
+  ])
+  allUsers.value = users
+  kycApps.value = apps
   isLoading.value = false
-})
-
-// 🧮 คำนวณสถิติ
-const platformRevenue = computed(() => allBookings.value.length * 150)
-const totalGmv = computed(() => allBookings.value.reduce((sum, b) => sum + b.net_price, 0)) 
-const lendersCount = computed(() => allUsers.value.filter(u => u.role === 'lender').length)
-
-// 👨‍💻 ระบบจัดการสิทธิ์ผู้ใช้งาน (Role Management)
-const changeUserRole = async (user, newRole) => {
-  if (confirm(`คุณต้องการเปลี่ยนสิทธิ์ของ "${user.email}" เป็น ${newRole.toUpperCase()} ใช่หรือไม่?`)) {
-    try {
-      // อัปเดตข้อมูลลงฐานข้อมูลจริง
-      const { error } = await supabase.from('profiles').update({ role: newRole }).eq('id', user.id)
-      
-      if (error) throw error
-      
-      // อัปเดตหน้าจอทันทีเมื่อสำเร็จ
-      user.role = newRole
-      alert('✅ เปลี่ยนสิทธิ์ผู้ใช้งานเรียบร้อยแล้ว')
-    } catch (err) {
-      alert('❌ ไม่สามารถเปลี่ยนสิทธิ์ได้: ' + err.message)
-    }
-  }
 }
 
-// 📦 ระบบจัดการสินค้า (ระงับ/ปลดระงับ)
-const banItem = async (item) => {
-  const newStatus = !item.is_active
-  if (confirm(`ยืนยันการ ${newStatus ? 'ปลดแบน' : 'ระงับการแสดงผล'} สินค้านี้?`)) {
-    try {
-      const { error } = await supabase.from('items').update({ is_active: newStatus }).eq('id', item.id)
-      if (error) throw error
-      item.is_active = newStatus
-    } catch (err) {
-      alert('เกิดข้อผิดพลาด: ' + err.message)
-    }
-  }
+onMounted(loadDashboard)
+
+const pendingKycCount = computed(() => kycApps.value.filter((a) => a.status === 'pending').length)
+const lendersCount = computed(() => allUsers.value.filter((u) => u.role === 'lender').length)
+const totalGmv = computed(() => allBookings.value.reduce((s, b) => s + Number(b.net_price || 0), 0))
+const platformRevenue = computed(() => allBookings.value.length * 150)
+
+const filteredUsers = computed(() => {
+  const q = userSearch.value.trim().toLowerCase()
+  if (!q) return allUsers.value
+  return allUsers.value.filter(
+    (u) =>
+      (u.first_name || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.username || '').toLowerCase().includes(q)
+  )
+})
+
+const handleReviewKyc = async (app, decision) => {
+  await reviewKycApplication(app.id, decision)
+  await loadDashboard()
+  toast.success(
+    decision === 'approved'
+      ? `อนุมัติคำขอของ ${app.user_name} เรียบร้อยแล้ว`
+      : `ปฏิเสธคำขอของ ${app.user_name} แล้ว`
+  )
+}
+
+const handleChangeRole = async (u, newRole) => {
+  await updateUserRole(u.id, newRole)
+  await loadDashboard()
+  toast.success(`เปลี่ยนบทบาทของ ${u.email} เป็น ${newRole.toUpperCase()} แล้ว`)
+}
+
+const handleToggleSuspend = async (u) => {
+  await toggleUserSuspend(u.id)
+  await loadDashboard()
+  toast.info(u.is_suspended ? `ปลดระงับบัญชี ${u.email} แล้ว` : `ระงับบัญชี ${u.email} ชั่วคราวแล้ว`)
+}
+
+const handleToggleItem = async (item) => {
+  await toggleItemActive(item.id)
+  await fetchAllItems()
+  toast.info(item.is_active ? 'ระงับการแสดงผลสินค้าแล้ว' : 'ปลดระงับสินค้าแล้ว')
+}
+
+const handleDeleteItem = async (item) => {
+  await deleteItem(item.id)
+  await fetchAllItems()
+  toast.info(`ลบสินค้า "${item.title}" ออกจากระบบแล้ว`)
 }
 </script>
 
 <template>
-  <div class="bg-[#F8FAFC] min-h-screen font-sans pb-20 relative">
-    
-    <!-- 🔴 Header Dashboard -->
-    <div class="bg-rose-600 text-white pt-10 pb-20 px-4 md:px-6 relative overflow-hidden">
-      <div class="absolute top-0 right-0 w-96 h-96 bg-white/10 rounded-full blur-3xl"></div>
-      <div class="max-w-[1300px] mx-auto flex flex-col md:flex-row justify-between items-start md:items-end gap-4 relative z-10">
+  <div class="bg-slate-50 min-h-screen pb-16">
+    <!-- Admin Header -->
+    <div class="bg-brand-950 text-white py-9 px-4 sm:px-6 lg:px-10 border-b border-slate-800">
+      <div class="max-w-[1320px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <span class="text-[10px] font-black tracking-widest text-rose-200 bg-black/20 px-3 py-1 rounded-full uppercase mb-3 inline-block">Platform Control</span>
-          <h1 class="text-2xl md:text-4xl font-black mb-1">ศูนย์ควบคุมระบบ</h1>
-          <p class="text-rose-100 text-xs md:text-sm font-medium">ภาพรวมและการจัดการระบบ RentAll</p>
+          <span class="inline-block text-[11px] font-bold uppercase tracking-wider text-rose-300 bg-rose-500/20 border border-rose-500/30 px-3 py-1 rounded-full mb-2">
+            Admin Control Center
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-display font-bold">หลังบ้านผู้ดูแลระบบ RentAll</h1>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1">ตรวจสอบคำขอยืนยันตัวตน (KYC) จัดการบทบาทผู้ใช้ ควบคุมสินค้า และดูยอดธุรกรรมทั้งหมด</p>
         </div>
-        <div class="bg-white/10 px-5 py-3 md:bg-transparent md:px-0 md:py-0 rounded-2xl w-full md:w-auto text-left md:text-right">
-          <p class="text-[10px] font-bold text-rose-200 uppercase tracking-widest">ยอดเงินหมุนเวียน (GMV)</p>
-          <p class="text-2xl md:text-3xl font-black text-white">฿{{ totalGmv.toLocaleString() }}</p>
+        <div class="bg-white/10 border border-white/15 px-5 py-3 rounded-2xl text-left md:text-right">
+          <p class="text-[11px] text-slate-300 uppercase">ยอดเงินหมุนเวียนรวม (GMV)</p>
+          <p class="text-2xl sm:text-3xl font-display font-bold text-teal-300">฿{{ totalGmv.toLocaleString() }}</p>
         </div>
       </div>
     </div>
 
-    <div class="max-w-[1300px] mx-auto px-4 md:px-6 -mt-8 md:-mt-10 relative z-20">
-      
-      <!-- 📊 Stats Overview -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-6 mb-6 md:mb-8">
-        <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200 flex flex-col justify-between">
-          <p class="text-[9px] md:text-[11px] font-bold text-slate-400 uppercase tracking-widest">ผู้ใช้ / ร้านค้า</p>
-          <p class="text-xl md:text-3xl font-black text-slate-800 mt-2">{{ allUsers.length }} <span class="text-[10px] md:text-sm font-bold text-slate-400">/ {{ lendersCount }}</span></p>
+    <div class="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-10 py-7 space-y-6">
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-bold text-slate-500 uppercase">คำขอ KYC รอตรวจ</p>
+          <p class="text-3xl font-display font-bold text-amber-600 mt-1.5">{{ pendingKycCount }}</p>
         </div>
-        <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200 flex flex-col justify-between">
-          <p class="text-[9px] md:text-[11px] font-bold text-slate-400 uppercase tracking-widest">สินค้าในระบบ</p>
-          <p class="text-xl md:text-3xl font-black text-indigo-600 mt-2">{{ allItems.length }} <span class="text-[10px] md:text-sm font-bold text-slate-400">ชิ้น</span></p>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-bold text-slate-500 uppercase">ผู้ใช้ทั้งหมด / ร้านค้า</p>
+          <p class="text-3xl font-display font-bold text-brand-900 mt-1.5">
+            {{ allUsers.length }} <span class="text-base text-slate-400">/ {{ lendersCount }}</span>
+          </p>
         </div>
-        <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200 flex flex-col justify-between">
-          <p class="text-[9px] md:text-[11px] font-bold text-slate-400 uppercase tracking-widest">ธุรกรรมเช่า</p>
-          <p class="text-xl md:text-3xl font-black text-amber-500 mt-2">{{ allBookings.length }} <span class="text-[10px] md:text-sm font-bold text-slate-400">ครั้ง</span></p>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-bold text-slate-500 uppercase">สินค้าในระบบ</p>
+          <p class="text-3xl font-display font-bold text-teal-700 mt-1.5">{{ allItems.length }}</p>
         </div>
-        <div class="bg-gradient-to-br from-emerald-500 to-emerald-600 p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-lg border border-emerald-400 text-white flex flex-col justify-between relative overflow-hidden">
-          <div class="absolute -right-4 -bottom-4 opacity-20"><svg class="w-16 h-16 md:w-24 md:h-24" fill="currentColor" viewBox="0 0 20 20"><path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z"/><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-13a1 1 0 10-2 0v.092a4.535 4.535 0 00-1.676.662C6.602 6.234 6 7.009 6 8c0 .99.602 1.765 1.324 2.246.48.32 1.054.545 1.676.662v1.941c-.391-.127-.68-.317-.843-.504a1 1 0 10-1.51 1.311c.562.649 1.413 1.076 2.353 1.253V15a1 1 0 102 0v-.092a4.535 4.535 0 001.676-.662C13.398 13.766 14 12.991 14 12c0-.99-.602-1.765-1.324-2.246A4.535 4.535 0 0011 9.092V7.151c.391.127.68.317.843.504a1 1 0 101.511-1.311c-.563-.649-1.413-1.076-2.354-1.253V5z" clip-rule="evenodd"/></svg></div>
-          <p class="text-[9px] md:text-[11px] font-bold uppercase tracking-widest relative z-10">รายได้ Platform (Fee)</p>
-          <p class="text-xl md:text-3xl font-black mt-2 relative z-10">฿{{ platformRevenue.toLocaleString() }}</p>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-bold text-slate-500 uppercase">ค่าธรรมเนียมแพลตฟอร์ม</p>
+          <p class="text-3xl font-display font-bold text-emerald-700 mt-1.5">฿{{ platformRevenue.toLocaleString() }}</p>
         </div>
       </div>
 
-      <!-- Navigation Tabs -->
-      <div class="flex gap-2 md:gap-3 mb-6 overflow-x-auto pb-2 scrollbar-hide">
-        <button @click="activeTab = 'users'" :class="['px-5 md:px-6 py-3 rounded-2xl font-bold text-xs md:text-sm transition whitespace-nowrap', activeTab === 'users' ? 'bg-slate-900 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200']">การจัดการผู้ใช้งาน</button>
-        <button @click="activeTab = 'items'" :class="['px-5 md:px-6 py-3 rounded-2xl font-bold text-xs md:text-sm transition whitespace-nowrap', activeTab === 'items' ? 'bg-slate-900 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200']">ควบคุมสินค้า (Moderation)</button>
-        <button @click="activeTab = 'transactions'" :class="['px-5 md:px-6 py-3 rounded-2xl font-bold text-xs md:text-sm transition whitespace-nowrap', activeTab === 'transactions' ? 'bg-slate-900 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200']">บันทึกธุรกรรมทั้งหมด</button>
+      <!-- Tabs -->
+      <div class="flex gap-2 overflow-x-auto pb-1">
+        <button
+          v-for="tab in [
+            { id: 'kyc', label: `อนุมัติยืนยันตัวตน / เปิดร้าน (${pendingKycCount})` },
+            { id: 'users', label: `จัดการผู้ใช้และบทบาท (${allUsers.length})` },
+            { id: 'items', label: `ควบคุมสินค้า (${allItems.length})` },
+            { id: 'transactions', label: `บันทึกธุรกรรม (${allBookings.length})` },
+          ]"
+          :key="tab.id"
+          @click="activeTab = tab.id"
+          :class="[
+            'btn-press px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border whitespace-nowrap transition',
+            activeTab === tab.id ? 'bg-brand-900 text-white border-brand-900' : 'bg-white text-slate-700 border-slate-200',
+          ]"
+        >
+          {{ tab.label }}
+        </button>
       </div>
 
-      <!-- Loading State -->
-      <div v-if="isLoading" class="flex flex-col items-center justify-center py-20 bg-white rounded-3xl border border-slate-200 text-slate-400">
-        <svg class="animate-spin h-8 w-8 mb-4 text-rose-500" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-        <span class="font-bold">กำลังซิงค์ข้อมูลระบบ...</span>
+      <div v-if="isLoading" class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
+        กำลังโหลดข้อมูลหลังบ้าน...
       </div>
 
-      <!-- 🟢 Tab: Users (จัดการสิทธิ์ผู้ใช้งาน) -->
-      <div v-else-if="activeTab === 'users'" class="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 md:p-0 overflow-hidden">
-        
-        <!-- 💻 Desktop Table -->
-        <div class="hidden md:block overflow-x-auto p-2">
-          <table class="w-full text-left text-sm whitespace-nowrap">
-            <thead class="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-widest">
+      <!-- Tab 1: KYC Queue -->
+      <div v-else-if="activeTab === 'kyc'" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-5 border-b border-slate-100">
+          <h2 class="font-display font-bold text-lg text-brand-900">รายการคำขอยืนยันตัวตนผู้เช่า (Renter KYC) และสมัครผู้ให้เช่า (Lender)</h2>
+        </div>
+        <div v-if="kycApps.length === 0" class="p-12 text-center text-sm text-slate-500">ยังไม่มีคำขอยืนยันตัวตนในระบบ</div>
+        <div v-else class="divide-y divide-slate-100">
+          <div v-for="app in kycApps" :key="app.id" class="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  :class="[
+                    'px-2.5 py-0.5 rounded-full text-[11px] font-bold',
+                    app.application_type === 'lender_kyc' ? 'bg-teal-100 text-teal-800' : 'bg-brand-100 text-brand-900',
+                  ]"
+                >
+                  {{ app.application_type === 'lender_kyc' ? 'สมัครผู้ให้เช่า (Lender)' : 'ยืนยันตัวตนผู้เช่า (Renter KYC)' }}
+                </span>
+                <span
+                  :class="[
+                    'px-2.5 py-0.5 rounded-full text-[11px] font-bold',
+                    app.status === 'pending'
+                      ? 'bg-amber-100 text-amber-800'
+                      : app.status === 'approved'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-rose-100 text-rose-700',
+                  ]"
+                >
+                  {{ app.status === 'pending' ? 'รอตรวจสอบ' : app.status === 'approved' ? 'อนุมัติแล้ว' : 'ปฏิเสธ' }}
+                </span>
+              </div>
+              <p class="font-bold text-slate-900">{{ app.full_name }} ({{ app.user_email }})</p>
+              <p class="text-xs text-slate-600">
+                โทร: {{ app.phone }} • เลขบัตร: {{ app.id_card_masked }} • ที่อยู่: {{ app.address }}
+              </p>
+              <p v-if="app.store_name" class="text-xs text-teal-800 font-semibold">
+                ร้านค้า: {{ app.store_name }} • บัญชีรับเงิน: {{ app.bank_info }}
+              </p>
+              <p class="text-[11px] text-slate-500">เอกสารแนบ: {{ (app.documents || []).join(', ') }}</p>
+            </div>
+
+            <div v-if="app.status === 'pending'" class="flex gap-2 flex-shrink-0">
+              <button @click="handleReviewKyc(app, 'approved')" class="btn-press px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                อนุมัติคำขอ
+              </button>
+              <button @click="handleReviewKyc(app, 'rejected')" class="btn-press px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200">
+                ปฏิเสธ
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Users & Roles -->
+      <div v-else-if="activeTab === 'users'" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 class="font-display font-bold text-lg text-brand-900">รายชื่อผู้ใช้งานและการแยกบทบาท</h2>
+          <input v-model="userSearch" type="search" placeholder="ค้นหาชื่อ อีเมล หรือ username..." class="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs outline-none focus:border-teal-600 w-full sm:w-64" />
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
               <tr>
-                <th class="p-5 rounded-l-2xl">ข้อมูลผู้ใช้</th>
-                <th class="p-5">อีเมลติดต่อ</th>
-                <th class="p-5">สิทธิ์ปัจจุบัน</th>
-                <th class="p-5 rounded-r-2xl text-center">จัดการสิทธิ์บัญชี</th>
+                <th class="p-4">ผู้ใช้งาน</th>
+                <th class="p-4">อีเมล</th>
+                <th class="p-4">KYC</th>
+                <th class="p-4">บทบาท (Role)</th>
+                <th class="p-4 text-center">จัดการสิทธิ์ / สถานะ</th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="u in allUsers" :key="u.id" class="border-b border-slate-100 hover:bg-slate-50 transition">
-                <td class="p-5">
-                  <div class="font-bold text-slate-800">{{ u.first_name || u.username }}</div>
-                  <div class="text-[9px] font-mono text-slate-400 mt-0.5">UID: {{ u.id.split('-')[0] }}</div>
+            <tbody class="divide-y divide-slate-100">
+              <tr v-for="u in filteredUsers" :key="u.id" class="hover:bg-slate-50">
+                <td class="p-4">
+                  <div class="font-bold text-slate-900">{{ u.first_name }} {{ u.last_name }}</div>
+                  <div class="text-xs text-slate-500">@{{ u.username }}</div>
                 </td>
-                <td class="p-5 text-slate-600 font-medium">{{ u.email }}</td>
-                <td class="p-5">
-                  <span :class="['px-3 py-1 rounded-full text-[10px] font-black uppercase', u.role === 'admin' ? 'bg-rose-100 text-rose-700' : (u.role === 'lender' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600')]">
+                <td class="p-4 text-slate-600">{{ u.email }}</td>
+                <td class="p-4">
+                  <span
+                    :class="[
+                      'px-2.5 py-0.5 rounded-full text-xs font-bold',
+                      u.kyc_status === 'verified'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : u.kyc_status === 'pending'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-100 text-slate-600',
+                    ]"
+                  >
+                    {{ u.kyc_status }}
+                  </span>
+                </td>
+                <td class="p-4">
+                  <span
+                    :class="[
+                      'px-2.5 py-0.5 rounded-full text-xs font-bold uppercase',
+                      u.role === 'admin'
+                        ? 'bg-rose-100 text-rose-700'
+                        : u.role === 'lender'
+                          ? 'bg-teal-100 text-teal-800'
+                          : 'bg-slate-100 text-slate-700',
+                    ]"
+                  >
                     {{ u.role }}
                   </span>
                 </td>
-                <td class="p-5 flex gap-2 justify-center">
-                  <!-- ปุ่มจัดการสิทธิ์ -->
-                  <button v-if="u.role !== 'admin'" @click="changeUserRole(u, 'admin')" class="text-[10px] font-bold bg-white text-rose-600 border border-rose-200 px-3 py-1.5 rounded-lg hover:bg-rose-50 transition shadow-sm">ตั้งเป็น Admin</button>
-                  <button v-if="u.role === 'user'" @click="changeUserRole(u, 'lender')" class="text-[10px] font-bold bg-white text-amber-600 border border-amber-200 px-3 py-1.5 rounded-lg hover:bg-amber-50 transition shadow-sm">ให้สิทธิ์ ร้านค้า (Lender)</button>
-                  <button v-if="u.role !== 'user'" @click="changeUserRole(u, 'user')" class="text-[10px] font-bold bg-white text-slate-600 border border-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-50 transition shadow-sm">ลบสิทธิ์เป็น User ปกติ</button>
+                <td class="p-4">
+                  <div class="flex flex-wrap justify-center gap-1.5">
+                    <button v-if="u.role !== 'user'" @click="handleChangeRole(u, 'user')" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-100">User</button>
+                    <button v-if="u.role !== 'lender'" @click="handleChangeRole(u, 'lender')" class="px-2.5 py-1 rounded-lg border border-teal-200 text-teal-700 text-xs font-semibold hover:bg-teal-50">Lender</button>
+                    <button v-if="u.role !== 'admin'" @click="handleChangeRole(u, 'admin')" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50">Admin</button>
+                    <button @click="handleToggleSuspend(u)" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200">
+                      {{ u.is_suspended ? 'ปลดระงับ' : 'ระงับ' }}
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-
-        <!-- 📱 Mobile Cards -->
-        <div class="md:hidden space-y-4">
-          <div v-for="u in allUsers" :key="'mob-u-'+u.id" class="p-4 border border-slate-200 rounded-2xl bg-slate-50/50 shadow-sm">
-            <div class="flex justify-between items-start mb-2">
-              <div>
-                <span class="font-bold text-slate-800 text-sm block">{{ u.first_name || u.username }}</span>
-                <span class="text-[10px] text-slate-500">{{ u.email }}</span>
-              </div>
-              <span :class="['px-2 py-1 rounded-md text-[9px] font-black uppercase shadow-sm', u.role === 'admin' ? 'bg-rose-500 text-white' : (u.role === 'lender' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-700')]">
-                {{ u.role }}
-              </span>
-            </div>
-            
-            <div class="grid grid-cols-2 gap-2 border-t border-slate-200 pt-3 mt-2">
-              <button v-if="u.role !== 'admin'" @click="changeUserRole(u, 'admin')" class="text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-100 py-2 rounded-lg">อัปเกรด Admin</button>
-              <button v-if="u.role === 'user'" @click="changeUserRole(u, 'lender')" class="text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-100 py-2 rounded-lg">อัปเกรด Lender</button>
-              <button v-if="u.role !== 'user'" @click="changeUserRole(u, 'user')" class="text-[10px] font-bold bg-white text-slate-600 border border-slate-200 py-2 rounded-lg">ปรับลดเป็น User</button>
-            </div>
-          </div>
-        </div>
       </div>
 
-      <!-- 🟢 Tab: Items (ตรวจสอบสินค้า / แบนสินค้า) -->
-      <div v-else-if="activeTab === 'items'" class="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 md:p-0 overflow-hidden">
-        
-        <div class="hidden md:block overflow-x-auto p-2">
-          <table class="w-full text-left text-sm whitespace-nowrap">
-            <thead class="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-widest">
-              <tr><th class="p-5 rounded-l-2xl">ข้อมูลสินค้า</th><th class="p-5">ร้านค้า (Lender)</th><th class="p-5 text-center">สถานะ</th><th class="p-5 rounded-r-2xl text-center">ควบคุมเนื้อหา</th></tr>
+      <!-- Tab 3: Items Moderation -->
+      <div v-else-if="activeTab === 'items'" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-5 border-b border-slate-100">
+          <h2 class="font-display font-bold text-lg text-brand-900">ตรวจสอบและควบคุมสินค้าทั้งหมด</h2>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
+              <tr>
+                <th class="p-4">สินค้า</th>
+                <th class="p-4">ร้านค้า</th>
+                <th class="p-4 text-right">ราคา/วัน</th>
+                <th class="p-4 text-center">สถานะ</th>
+                <th class="p-4 text-center">จัดการ</th>
+              </tr>
             </thead>
-            <tbody>
-              <tr v-for="item in allItems" :key="item.id" class="border-b border-slate-100 hover:bg-slate-50">
-                <td class="p-5 flex items-center gap-3">
-                  <img :src="item.images[0]" class="w-10 h-10 rounded-lg object-cover" />
-                  <div><div class="font-bold text-slate-800 line-clamp-1 max-w-[200px]">{{ item.title }}</div><div class="text-[10px] text-slate-500">{{ item.category }}</div></div>
+            <tbody class="divide-y divide-slate-100">
+              <tr v-for="item in allItems" :key="item.id" class="hover:bg-slate-50">
+                <td class="p-4 flex items-center gap-3">
+                  <img :src="item.images?.[0]" :alt="item.title" class="w-11 h-11 rounded-lg object-cover border border-slate-200" />
+                  <div>
+                    <p class="font-bold text-slate-900 line-clamp-1 max-w-[260px]">{{ item.title }}</p>
+                    <p class="text-xs text-slate-500">{{ item.category }}</p>
+                  </div>
                 </td>
-                <td class="p-5 text-slate-600 font-medium">{{ item.lender?.first_name || 'ไม่ระบุ' }}</td>
-                <td class="p-5 text-center">
-                  <span :class="['px-2.5 py-1 rounded-md text-[10px] font-bold', item.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700']">
-                    {{ item.is_active ? 'ออนไลน์' : 'ถูกระงับ (Banned)' }}
+                <td class="p-4 text-slate-600">{{ item.lender?.first_name }}</td>
+                <td class="p-4 text-right font-bold text-brand-900">฿{{ item.price_daily.toLocaleString() }}</td>
+                <td class="p-4 text-center">
+                  <span :class="['px-2.5 py-0.5 rounded-full text-xs font-bold', item.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700']">
+                    {{ item.is_active ? 'ออนไลน์' : 'ถูกระงับ' }}
                   </span>
                 </td>
-                <td class="p-5 text-center">
-                  <button @click="banItem(item)" :class="['text-[11px] font-bold px-4 py-2 rounded-xl transition shadow-sm', item.is_active ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-emerald-500 text-white hover:bg-emerald-600']">
-                    {{ item.is_active ? 'สั่งระงับทันที' : 'ปลดระงับ' }}
-                  </button>
+                <td class="p-4 text-center">
+                  <div class="flex justify-center gap-2">
+                    <button @click="handleToggleItem(item)" :class="['btn-press px-3 py-1.5 rounded-lg text-xs font-bold text-white', item.is_active ? 'bg-rose-600' : 'bg-emerald-600']">
+                      {{ item.is_active ? 'ระงับ' : 'ปลดระงับ' }}
+                    </button>
+                    <button @click="handleDeleteItem(item)" class="btn-press px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">ลบ</button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-
-        <div class="md:hidden space-y-3">
-          <div v-for="item in allItems" :key="'mob-item-'+item.id" class="p-4 border border-slate-200 rounded-2xl bg-white shadow-sm flex flex-col gap-3">
-            <div class="flex gap-3">
-              <img :src="item.images[0]" class="w-16 h-16 rounded-xl object-cover border border-slate-100" />
-              <div class="flex-grow">
-                <h4 class="font-bold text-sm text-slate-800 line-clamp-2 leading-snug">{{ item.title }}</h4>
-                <p class="text-[10px] text-slate-500 mt-1">Lender: {{ item.lender?.first_name || 'ไม่ระบุ' }}</p>
-              </div>
-            </div>
-            <div class="flex justify-between items-center border-t border-slate-100 pt-3">
-              <span :class="['px-2 py-1 rounded-md text-[9px] font-bold', item.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700']">{{ item.is_active ? 'ปกติ' : 'ระงับการเช่า' }}</span>
-              <button @click="banItem(item)" :class="['text-[10px] font-bold px-4 py-2 rounded-lg text-white shadow-sm', item.is_active ? 'bg-rose-500' : 'bg-emerald-500']">{{ item.is_active ? 'แบนสินค้านี้' : 'ปลดแบน' }}</button>
-            </div>
-          </div>
-        </div>
       </div>
 
-      <!-- 🟢 Tab: Transactions -->
-      <div v-else-if="activeTab === 'transactions'" class="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 md:p-0 overflow-hidden">
-        
-        <div class="hidden md:block overflow-x-auto p-2">
-          <table class="w-full text-left text-sm whitespace-nowrap">
-            <thead class="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-widest">
-              <tr><th class="p-5 rounded-l-2xl">Order ID</th><th class="p-5">ผู้เช่า</th><th class="p-5 text-right">ยอดสุทธิ (GMV)</th><th class="p-5 text-right text-emerald-600">Platform Fee</th><th class="p-5 rounded-r-2xl text-center">สถานะ</th></tr>
+      <!-- Tab 4: Transactions -->
+      <div v-else class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-5 border-b border-slate-100">
+          <h2 class="font-display font-bold text-lg text-brand-900">บันทึกธุรกรรมเช่ายืมทั้งหมด</h2>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
+              <tr>
+                <th class="p-4">Order ID</th>
+                <th class="p-4">สินค้า</th>
+                <th class="p-4">ผู้เช่า</th>
+                <th class="p-4 text-right">ยอดสุทธิ</th>
+                <th class="p-4 text-right">ค่าธรรมเนียม</th>
+                <th class="p-4 text-center">สถานะ</th>
+              </tr>
             </thead>
-            <tbody>
-              <tr v-for="b in allBookings" :key="b.id" class="border-b border-slate-100 hover:bg-slate-50">
-                <td class="p-5 font-mono font-bold text-indigo-600 text-[11px]">{{ b.order_id }}</td>
-                <td class="p-5 text-slate-600 font-medium text-[11px]">{{ b.renter?.email }}</td>
-                <td class="p-5 font-black text-slate-900 text-right">฿{{ b.net_price.toLocaleString() }}</td>
-                <td class="p-5 font-black text-emerald-600 text-right">+ ฿150</td>
-                <td class="p-5 text-center"><span :class="['px-2.5 py-1 rounded-md text-[9px] font-bold uppercase tracking-wider', b.status === 'active' ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-500']">{{ b.status }}</span></td>
+            <tbody class="divide-y divide-slate-100">
+              <tr v-for="b in allBookings" :key="b.id" class="hover:bg-slate-50">
+                <td class="p-4 font-mono text-xs font-bold text-teal-700">{{ b.order_id }}</td>
+                <td class="p-4 font-medium text-slate-800 max-w-[220px] truncate">{{ b.item?.title }}</td>
+                <td class="p-4 text-slate-600">{{ b.renter?.email }}</td>
+                <td class="p-4 text-right font-bold text-brand-900">฿{{ Number(b.net_price).toLocaleString() }}</td>
+                <td class="p-4 text-right font-bold text-emerald-700">+฿150</td>
+                <td class="p-4 text-center">
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 uppercase">{{ b.status }}</span>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
-
-        <div class="md:hidden space-y-3">
-          <div v-for="b in allBookings" :key="'mob-tx-'+b.id" class="p-4 border border-slate-200 rounded-2xl bg-white shadow-sm">
-            <div class="flex justify-between items-center mb-2">
-              <span class="font-mono font-black text-indigo-600 text-[10px] bg-indigo-50 px-2 py-0.5 rounded">{{ b.order_id }}</span>
-              <span :class="['px-2 py-0.5 rounded-md text-[9px] font-bold uppercase', b.status === 'active' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500']">{{ b.status }}</span>
-            </div>
-            <p class="text-[10px] text-slate-500 mb-3 truncate font-medium">{{ b.renter?.email }}</p>
-            <div class="flex justify-between items-center border-t border-slate-100 pt-3">
-              <div><span class="text-[9px] text-slate-400 block font-bold">ยอดเช่าสุทธิ</span><span class="font-black text-slate-800 text-sm">฿{{ b.net_price.toLocaleString() }}</span></div>
-              <div class="text-right"><span class="text-[9px] text-emerald-600 block font-bold">ส่วนแบ่งระบบ</span><span class="font-black text-emerald-600 text-sm">+ ฿150</span></div>
-            </div>
-          </div>
-        </div>
-
       </div>
-
     </div>
   </div>
 </template>
-
-<style scoped>
-.scrollbar-hide::-webkit-scrollbar { display: none; }
-.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
-</style>

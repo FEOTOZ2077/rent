@@ -6,9 +6,21 @@ export default {
   ],
   theme: {
     extend: {
-      // 🟢 เพิ่มโค้ดส่วนนี้เพื่อตั้งค่าฟอนต์เริ่มต้น
       fontFamily: {
-        sans: ['Kanit', 'sans-serif'], // บังคับให้คลาส font-sans ทั้งหมดเปลี่ยนเป็น Kanit
+        sans: ['"IBM Plex Sans Thai"', 'Kanit', 'system-ui', 'sans-serif'],
+        display: ['Kanit', '"IBM Plex Sans Thai"', 'system-ui', 'sans-serif'],
+      },
+      colors: {
+        brand: {
+          50: '#F0F5FA',
+          100: '#DCE8F3',
+          200: '#BBD2E8',
+          600: '#1E4A75',
+          700: '#163A5E',
+          800: '#12314F',
+          900: '#0F2942',
+          950: '#091A2B',
+        },
       },
     },
   },

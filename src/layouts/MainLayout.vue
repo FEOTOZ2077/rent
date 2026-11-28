@@ -1,264 +1,428 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
-import { RouterView, RouterLink, useRouter } from 'vue-router'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { RouterView, RouterLink, useRouter, useRoute } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
+import { useCart } from '@/composables/useCart'
+import { useToast } from '@/composables/useToast'
+import ToastContainer from '@/components/ToastContainer.vue'
+import SiteFooter from '@/components/SiteFooter.vue'
 
 const router = useRouter()
+const route = useRoute()
 const { isAuthenticated, user, logout } = useAuth()
+const { cartCount } = useCart()
+const toast = useToast()
 
+const headerSearch = ref('')
 const isMobileMenuOpen = ref(false)
 const isCategoryOpen = ref(false)
 const isProfileMenuOpen = ref(false)
 
-const isHeaderHidden = ref(false)
-let lastScrollY = 0
+const categories = [
+  'รถยนต์/ยานพาหนะ',
+  'อสังหาริมทรัพย์',
+  'กล้องและเลนส์',
+  'อุปกรณ์แคมป์ปิ้ง',
+  'ชุดออกงาน',
+  'เครื่องมือช่าง',
+  'อุปกรณ์เกมมิ่ง',
+]
 
-const handleScroll = () => {
-  const currentScrollY = window.scrollY
-  if (currentScrollY > lastScrollY && currentScrollY > 80) {
-    isHeaderHidden.value = true
-    isCategoryOpen.value = false
-    isProfileMenuOpen.value = false
-  } else {
-    isHeaderHidden.value = false
-  }
-  lastScrollY = currentScrollY
+const showFooter = computed(() => route.path !== '/auth')
+
+const handleHeaderSearch = () => {
+  const q = headerSearch.value.trim()
+  router.push(q ? { path: '/search', query: { q } } : { path: '/search' })
+  isMobileMenuOpen.value = false
 }
 
-onMounted(() => window.addEventListener('scroll', handleScroll, { passive: true }))
-onUnmounted(() => window.removeEventListener('scroll', handleScroll))
+const goCategory = (cat) => {
+  isCategoryOpen.value = false
+  router.push({ path: '/search', query: { category: cat } })
+}
 
-const handleLogout = () => {
-  logout()
+const handleLogout = async () => {
+  await logout()
   isMobileMenuOpen.value = false
   isProfileMenuOpen.value = false
+  toast.info('ออกจากระบบเรียบร้อยแล้ว')
   router.push('/auth')
 }
+
+const closeMenus = (e) => {
+  if (!e.target.closest('[data-dropdown]')) {
+    isCategoryOpen.value = false
+    isProfileMenuOpen.value = false
+  }
+}
+
+onMounted(() => document.addEventListener('click', closeMenus))
+onUnmounted(() => document.removeEventListener('click', closeMenus))
+
+const roleLabel = computed(() => {
+  if (user.role === 'admin') return 'ผู้ดูแลระบบ'
+  if (user.role === 'lender') return 'ผู้ให้เช่า'
+  return user.kycStatus === 'verified' ? 'ผู้เช่ายืนยันตัวตนแล้ว' : 'สมาชิกทั่วไป'
+})
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F8FAFC] text-slate-800 font-sans flex flex-col">
-    
-    <!-- 🌐 Smart Header -->
-    <div :class="['fixed top-0 left-0 w-full z-50 transition-transform duration-300 shadow-sm bg-white', isHeaderHidden ? '-translate-y-full' : 'translate-y-0']">
-      
-      <!-- ⬛ Top Bar (Desktop) -->
-      <div class="hidden md:flex bg-slate-900 text-slate-300 text-xs py-2 px-10 justify-between items-center tracking-wide">
-        <div class="flex items-center gap-6">
-          <span class="flex items-center gap-1.5 font-medium">
-            <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
-            02-105-4757
-          </span>
-          <span>|</span>
-          <span class="flex items-center gap-1.5 font-medium">
-            <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
-            support@rentall.com
-          </span>
-          <span>|</span>
-          <span class="text-slate-400">RentAll แพลตฟอร์มเช่ายืมที่คุณไว้วางใจ</span>
-        </div>
-        <div class="flex items-center gap-6 font-medium">
-          <RouterLink to="/search" class="hover:text-white transition flex items-center gap-1">
-            <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            ค้นหาสิ่งของใกล้คุณ
-          </RouterLink>
+  <div class="min-h-screen bg-slate-50 text-slate-900 font-sans flex flex-col">
+    <ToastContainer />
+
+    <!-- Header -->
+    <header class="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
+      <!-- Top Utility Bar (Desktop) -->
+      <div class="hidden md:block bg-brand-900 text-slate-200 text-xs">
+        <div class="max-w-[1360px] mx-auto px-6 lg:px-10 h-9 flex items-center justify-between">
+          <div class="flex items-center gap-5">
+            <span class="text-slate-300">RentAll แพลตฟอร์มเช่ายืมสินค้าทุกประเภทอย่างปลอดภัย</span>
+            <span class="text-slate-600">|</span>
+            <RouterLink to="/policy" class="text-teal-300 hover:text-white transition font-medium">
+              นโยบายเว็บไซต์ & เงื่อนไขการเช่า
+            </RouterLink>
+          </div>
+          <div class="flex items-center gap-5">
+            <RouterLink
+              v-if="isAuthenticated && user.role === 'user' && user.kycStatus !== 'verified'"
+              to="/verify"
+              class="text-amber-300 hover:text-amber-200 font-semibold transition"
+            >
+              ยืนยันตัวตนเพื่อเช่าสินค้า →
+            </RouterLink>
+            <RouterLink
+              v-if="!isAuthenticated || user.role === 'user'"
+              to="/lender/register"
+              class="hover:text-white transition"
+            >
+              สมัครเป็นผู้ให้เช่า
+            </RouterLink>
+            <RouterLink to="/help" class="hover:text-white transition">ศูนย์ช่วยเหลือ</RouterLink>
+          </div>
         </div>
       </div>
 
-      <!-- 💻 Desktop Main Header -->
+      <!-- Main Navigation Bar (Desktop) -->
       <div class="hidden md:block">
-        <div class="max-w-[1400px] mx-auto px-4 md:px-10 h-20 flex items-center justify-between gap-6 bg-white">
-          <RouterLink to="/" class="text-3xl font-black text-indigo-600 tracking-tighter flex items-center gap-2 flex-shrink-0">
-            <span class="bg-indigo-600 text-white p-1.5 rounded-xl text-xl">R</span> RentAll
+        <div class="max-w-[1360px] mx-auto px-6 lg:px-10 h-18 py-3 flex items-center justify-between gap-6">
+          <RouterLink to="/" class="flex items-center gap-2.5 text-2xl font-display font-extrabold text-brand-900 tracking-tight flex-shrink-0">
+            <span class="w-9 h-9 rounded-xl bg-brand-900 text-white flex items-center justify-center text-lg shadow-sm">R</span>
+            <span>Rent<span class="text-teal-600">All</span></span>
           </RouterLink>
-          
-          <div class="flex-1 max-w-2xl">
-            <div class="w-full bg-slate-50 rounded-full flex items-center px-5 py-3 border border-slate-200 focus-within:bg-white focus-within:border-indigo-600 focus-within:ring-4 focus-within:ring-indigo-600/10 transition-all shadow-inner">
-              <svg class="w-5 h-5 text-slate-400 mr-3 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-              <input type="text" placeholder="ค้นหาสินค้า, รถยนต์, อสังหาฯ..." class="bg-transparent w-full outline-none text-sm text-slate-700 font-medium" />
+
+          <!-- Working Search Form -->
+          <form @submit.prevent="handleHeaderSearch" class="flex-1 max-w-xl">
+            <div class="flex items-center bg-slate-100 rounded-xl border border-slate-200 focus-within:bg-white focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/15 transition">
+              <svg class="w-4 h-4 text-slate-400 ml-3.5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <input
+                v-model="headerSearch"
+                type="search"
+                aria-label="ค้นหาสินค้าเช่ายืม"
+                placeholder="ค้นหากล้อง, รถยนต์, เต็นท์, เครื่องมือช่าง..."
+                class="w-full bg-transparent px-3 py-2.5 text-sm text-slate-800 outline-none"
+              />
+              <button
+                type="submit"
+                class="btn-press mr-1.5 px-4 py-1.5 rounded-lg bg-brand-900 hover:bg-brand-800 text-white text-xs font-semibold"
+              >
+                ค้นหา
+              </button>
             </div>
-          </div>
+          </form>
 
-          <div class="flex items-center space-x-3 md:space-x-4">
-            
-            <!-- 🟢 ปุ่มเข้า Dashboard ของ Lender -->
-            <RouterLink v-if="isAuthenticated && user?.role === 'lender'" to="/lender/dashboard" class="flex items-center gap-2 font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-4 py-2.5 rounded-full transition text-xs">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
-              โหมดผู้ให้เช่า
+          <!-- Right Actions & Role Portals -->
+          <div class="flex items-center gap-2.5">
+            <!-- Role Portal Button: Lender -->
+            <RouterLink
+              v-if="isAuthenticated && user.role === 'lender'"
+              to="/lender/dashboard"
+              class="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 text-xs font-bold"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5" />
+              </svg>
+              หลังบ้านร้านค้า
             </RouterLink>
 
-            <!-- 🔴 ปุ่มเข้า Dashboard ของ Admin -->
-            <RouterLink v-if="isAuthenticated && user?.role === 'admin'" to="/admin/dashboard" class="flex items-center gap-2 font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 px-4 py-2.5 rounded-full transition text-xs">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-              โหมดแอดมิน
+            <!-- Role Portal Button: Admin -->
+            <RouterLink
+              v-if="isAuthenticated && user.role === 'admin'"
+              to="/admin/dashboard"
+              class="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 text-xs font-bold"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+              </svg>
+              หลังบ้านแอดมิน
             </RouterLink>
 
-            <RouterLink to="/cart" class="w-11 h-11 rounded-full bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100 transition relative">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-              <span class="absolute top-1 right-1 bg-indigo-600 text-white text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center shadow-sm">2</span>
+            <!-- Cart Button (Live Count) -->
+            <RouterLink
+              to="/cart"
+              aria-label="ตะกร้าสินค้าเช่า"
+              class="btn-press w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-200/70 relative"
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
+              </svg>
+              <span
+                v-if="cartCount > 0"
+                class="absolute -top-1.5 -right-1.5 bg-teal-600 text-white text-[10px] font-bold min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center shadow-sm"
+              >
+                {{ cartCount }}
+              </span>
             </RouterLink>
-            
-            <!-- 👤 Profile Dropdown -->
-            <div v-if="isAuthenticated" class="relative">
-              <button @click="isProfileMenuOpen = !isProfileMenuOpen" class="flex items-center gap-3 bg-slate-50 pl-2.5 pr-4 py-1.5 rounded-full border border-slate-200 shadow-sm hover:bg-slate-100 transition">
-                <img :src="user?.avatar || `https://ui-avatars.com/api/?name=${user?.name || 'User'}`" class="w-8 h-8 rounded-full border border-white shadow-sm object-cover" />
-                <div class="flex flex-col text-left">
-                  <span class="text-[10px] text-slate-400 font-bold leading-none">ยินดีต้อนรับ</span>
-                  <span class="text-xs font-black text-slate-700 truncate max-w-[80px]">{{ user?.name }}</span>
+
+            <!-- Profile Dropdown -->
+            <div v-if="isAuthenticated" class="relative" data-dropdown>
+              <button
+                @click="isProfileMenuOpen = !isProfileMenuOpen"
+                class="btn-press flex items-center gap-2.5 bg-white pl-2 pr-3 py-1.5 rounded-xl border border-slate-200 hover:border-slate-300 shadow-sm"
+              >
+                <img :src="user.avatar" :alt="user.name" class="w-8 h-8 rounded-lg object-cover border border-slate-200" />
+                <div class="text-left leading-tight">
+                  <span class="block text-xs font-bold text-slate-800 max-w-[100px] truncate">{{ user.name }}</span>
+                  <span class="block text-[10px] font-semibold text-teal-700">{{ roleLabel }}</span>
                 </div>
-                <svg class="w-4 h-4 text-slate-400" :class="isProfileMenuOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                <svg class="w-4 h-4 text-slate-400 transition-transform" :class="isProfileMenuOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                </svg>
               </button>
 
-              <!-- เมนูย่อย -->
-              <div v-if="isProfileMenuOpen" class="absolute right-0 mt-3 w-56 bg-white border border-slate-100 shadow-[0_10px_40px_rgba(0,0,0,0.08)] rounded-2xl py-2 z-50">
-                <div class="px-5 py-3 border-b border-slate-100 mb-2">
-                  <p class="text-sm font-black text-slate-800">{{ user?.name }}</p>
-                  <p class="text-xs text-slate-500 font-medium">{{ user?.email }}</p>
+              <div
+                v-if="isProfileMenuOpen"
+                class="absolute right-0 mt-2 w-60 bg-white border border-slate-200 shadow-xl rounded-2xl py-2 z-50"
+              >
+                <div class="px-4 py-2.5 border-b border-slate-100">
+                  <p class="text-sm font-bold text-slate-900 truncate">{{ user.name }}</p>
+                  <p class="text-xs text-slate-500 truncate">{{ user.email }}</p>
                 </div>
-                
-                <RouterLink to="/profile" @click="isProfileMenuOpen = false" class="flex items-center gap-3 px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 transition">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg> จัดการบัญชี
-                </RouterLink>
 
-                <RouterLink to="/contract" @click="isProfileMenuOpen = false" class="flex items-center gap-3 px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 transition">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg> รายการเช่าของฉัน
-                </RouterLink>
-                
-                <!-- ซ่อนปุ่มสมัคร หากเป็น Lender หรือ Admin อยู่แล้ว -->
-                <RouterLink v-if="user?.role !== 'lender' && user?.role !== 'admin'" to="/lender/register" @click="isProfileMenuOpen = false" class="flex items-center gap-3 px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 transition">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg> สมัครเป็นผู้ให้เช่า
-                </RouterLink>
+                <div class="py-1">
+                  <RouterLink to="/profile" @click="isProfileMenuOpen = false" class="flex items-center gap-2.5 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                    โปรไฟล์และบัญชีของฉัน
+                  </RouterLink>
+                  <RouterLink
+                    v-if="user.role === 'user'"
+                    to="/verify"
+                    @click="isProfileMenuOpen = false"
+                    class="flex items-center justify-between px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <span>ยืนยันตัวตนผู้เช่า (KYC)</span>
+                    <span
+                      :class="[
+                        'text-[10px] font-bold px-2 py-0.5 rounded-full',
+                        user.kycStatus === 'verified'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : user.kycStatus === 'pending'
+                            ? 'bg-amber-100 text-amber-700'
+                            : 'bg-slate-100 text-slate-600',
+                      ]"
+                    >
+                      {{ user.kycStatus === 'verified' ? 'ยืนยันแล้ว' : user.kycStatus === 'pending' ? 'รอตรวจ' : 'ยังไม่ยืนยัน' }}
+                    </span>
+                  </RouterLink>
+                  <RouterLink to="/contract" @click="isProfileMenuOpen = false" class="flex items-center gap-2.5 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                    สัญญาเช่าของฉัน
+                  </RouterLink>
+                  <RouterLink
+                    v-if="user.role === 'user'"
+                    to="/lender/register"
+                    @click="isProfileMenuOpen = false"
+                    class="flex items-center gap-2.5 px-4 py-2 text-sm font-medium text-teal-700 hover:bg-teal-50"
+                  >
+                    สมัครเป็นผู้ให้เช่า / เปิดร้าน
+                  </RouterLink>
+                  <RouterLink
+                    v-if="user.role === 'lender'"
+                    to="/lender/dashboard"
+                    @click="isProfileMenuOpen = false"
+                    class="flex items-center gap-2.5 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                  >
+                    แผงควบคุมร้านค้า (Lender)
+                  </RouterLink>
+                  <RouterLink
+                    v-if="user.role === 'admin'"
+                    to="/admin/dashboard"
+                    @click="isProfileMenuOpen = false"
+                    class="flex items-center gap-2.5 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    ศูนย์ควบคุมระบบ (Admin)
+                  </RouterLink>
+                </div>
 
-                <!-- เพิ่มปุ่ม Admin ลงใน Dropdown ด้วย -->
-                <RouterLink v-if="user?.role === 'admin'" to="/admin/dashboard" @click="isProfileMenuOpen = false" class="flex items-center gap-3 px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg> แผงควบคุมผู้ดูแลระบบ
-                </RouterLink>
-
-                <div class="h-px bg-slate-100 my-2"></div>
-                
-                <button @click="handleLogout" class="w-full flex items-center gap-3 px-5 py-2.5 text-sm font-bold text-rose-500 hover:bg-rose-50 transition">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg> ออกจากระบบ
-                </button>
+                <div class="border-t border-slate-100 pt-1">
+                  <button @click="handleLogout" class="w-full text-left px-4 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50 transition">
+                    ออกจากระบบ
+                  </button>
+                </div>
               </div>
             </div>
-            
-            <template v-else>
-              <RouterLink to="/auth" class="px-6 py-2.5 rounded-full bg-slate-900 text-white hover:bg-indigo-600 font-bold transition shadow-sm text-sm">เข้าสู่ระบบ</RouterLink>
-            </template>
+
+            <RouterLink
+              v-else
+              to="/auth"
+              class="btn-press px-5 py-2.5 rounded-xl bg-brand-900 hover:bg-brand-800 text-white text-sm font-semibold shadow-sm"
+            >
+              เข้าสู่ระบบ / สมัครสมาชิก
+            </RouterLink>
           </div>
         </div>
 
-        <!-- 📋 Sub Navbar & หมวดหมู่ -->
-        <div class="bg-white border-t border-slate-100">
-          <div class="max-w-[1400px] mx-auto px-10 flex items-center justify-between h-14">
-            <div class="relative">
-              <button @click="isCategoryOpen = !isCategoryOpen" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 h-10 rounded-xl font-bold flex items-center gap-3 transition shadow-md shadow-indigo-100 text-sm">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
-                หมวดหมู่สินค้า 
-                <svg class="w-3 h-3 transition-transform" :class="isCategoryOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        <!-- Secondary Sub-Nav -->
+        <div class="border-t border-slate-100 bg-white">
+          <div class="max-w-[1360px] mx-auto px-6 lg:px-10 h-11 flex items-center justify-between">
+            <div class="relative" data-dropdown>
+              <button
+                @click="isCategoryOpen = !isCategoryOpen"
+                class="btn-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/70 text-slate-800 text-xs font-bold"
+              >
+                <svg class="w-4 h-4 text-teal-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                หมวดหมู่สินค้าทั้งหมด
+                <svg class="w-3.5 h-3.5 transition-transform" :class="isCategoryOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
               </button>
-              
-              <div v-if="isCategoryOpen" class="absolute top-12 left-0 w-64 bg-white border border-slate-100 shadow-xl rounded-2xl py-2 z-50">
-                <RouterLink to="/search" @click="isCategoryOpen = false" class="block px-6 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600">รถยนต์ / ยานพาหนะ</RouterLink>
-                <RouterLink to="/search" @click="isCategoryOpen = false" class="block px-6 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600">อสังหาริมทรัพย์ / ที่พัก</RouterLink>
-                <RouterLink to="/search" @click="isCategoryOpen = false" class="block px-6 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600">กล้องและเลนส์</RouterLink>
-                <RouterLink to="/search" @click="isCategoryOpen = false" class="block px-6 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600">อุปกรณ์แคมป์ปิ้ง</RouterLink>
-                <RouterLink to="/search" @click="isCategoryOpen = false" class="block px-6 py-2.5 text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-600">ชุดออกงาน / แฟชั่น</RouterLink>
+
+              <div
+                v-if="isCategoryOpen"
+                class="absolute left-0 top-10 w-60 bg-white border border-slate-200 shadow-xl rounded-xl py-1.5 z-50"
+              >
+                <button
+                  v-for="cat in categories"
+                  :key="cat"
+                  @click="goCategory(cat)"
+                  class="w-full text-left px-4 py-2 text-sm font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition"
+                >
+                  {{ cat }}
+                </button>
               </div>
             </div>
 
-            <!-- 🔗 เมนูลิงก์ Desktop -->
-            <nav class="flex space-x-8 text-sm font-bold text-slate-600">
-              <RouterLink to="/" class="hover:text-indigo-600 transition [&.router-link-exact-active]:text-indigo-600">หน้าแรก</RouterLink>
-              <RouterLink to="/search" class="hover:text-indigo-600 transition [&.router-link-exact-active]:text-indigo-600">ค้นหาสินค้าทั้งหมด</RouterLink>
-              <RouterLink to="/contract" class="hover:text-indigo-600 transition [&.router-link-exact-active]:text-indigo-600">สัญญาเช่า</RouterLink>
-              <RouterLink to="/help" class="hover:text-indigo-600 transition [&.router-link-exact-active]:text-indigo-600">ช่วยเหลือ</RouterLink>
-              <RouterLink to="/about" class="hover:text-indigo-600 transition [&.router-link-exact-active]:text-indigo-600">เกี่ยวกับเรา</RouterLink>
+            <nav class="flex items-center gap-7 text-sm font-medium text-slate-600">
+              <RouterLink to="/" class="hover:text-brand-900 [&.router-link-exact-active]:text-teal-700 [&.router-link-exact-active]:font-bold transition">หน้าแรก</RouterLink>
+              <RouterLink to="/search" class="hover:text-brand-900 [&.router-link-active]:text-teal-700 [&.router-link-active]:font-bold transition">เช่าสินค้า</RouterLink>
+              <RouterLink to="/contract" class="hover:text-brand-900 [&.router-link-active]:text-teal-700 [&.router-link-active]:font-bold transition">สัญญาเช่า</RouterLink>
+              <RouterLink to="/policy" class="hover:text-brand-900 [&.router-link-active]:text-teal-700 [&.router-link-active]:font-bold transition">นโยบายเว็บไซต์</RouterLink>
+              <RouterLink to="/help" class="hover:text-brand-900 [&.router-link-active]:text-teal-700 [&.router-link-active]:font-bold transition">ช่วยเหลือ</RouterLink>
+              <RouterLink to="/about" class="hover:text-brand-900 [&.router-link-active]:text-teal-700 [&.router-link-active]:font-bold transition">เกี่ยวกับเรา</RouterLink>
             </nav>
           </div>
         </div>
       </div>
 
-      <!-- 📱 Mobile Header -->
-      <div class="md:hidden w-full bg-white h-16 flex justify-between items-center px-4 shadow-sm">
-        <div class="flex items-center gap-3">
-          <button @click="isMobileMenuOpen = !isMobileMenuOpen" class="text-slate-700 text-2xl font-bold focus:outline-none">
-            {{ isMobileMenuOpen ? '✕' : '☰' }}
+      <!-- Mobile Header -->
+      <div class="md:hidden h-14 px-4 flex items-center justify-between bg-white">
+        <div class="flex items-center gap-2.5">
+          <button
+            @click="isMobileMenuOpen = !isMobileMenuOpen"
+            :aria-label="isMobileMenuOpen ? 'ปิดเมนู' : 'เปิดเมนู'"
+            class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100"
+          >
+            <svg v-if="!isMobileMenuOpen" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+            <svg v-else class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
           </button>
-          <RouterLink to="/" class="text-2xl font-black text-indigo-600 tracking-tight">RentAll</RouterLink>
+          <RouterLink to="/" class="font-display font-extrabold text-xl text-brand-900">
+            Rent<span class="text-teal-600">All</span>
+          </RouterLink>
         </div>
-        <img v-if="isAuthenticated" :src="user?.avatar || `https://ui-avatars.com/api/?name=${user?.name || 'U'}`" class="w-8 h-8 rounded-full border border-slate-200 object-cover" />
-        <RouterLink v-else to="/auth" class="bg-slate-900 text-white px-4 py-1.5 rounded-full text-xs font-bold shadow-sm">
-          เข้าสู่ระบบ
-        </RouterLink>
-      </div>
 
-    </div>
-
-    <!-- 📱 Mobile Dropdown Menu -->
-    <div v-if="isMobileMenuOpen" class="md:hidden fixed top-16 left-0 w-full bg-white border-b border-slate-100 shadow-2xl z-40 flex flex-col px-6 py-6 space-y-5">
-      <div v-if="isAuthenticated" class="flex items-center gap-3 pb-4 border-b border-slate-100">
-        <img :src="user?.avatar || `https://ui-avatars.com/api/?name=${user?.name || 'U'}`" class="w-12 h-12 rounded-full border border-slate-200 object-cover" />
-        <div>
-          <p class="text-xs text-slate-400 font-bold">บัญชีของคุณ,</p>
-          <p class="text-base font-black text-slate-800">{{ user?.name }}</p>
+        <div class="flex items-center gap-2">
+          <RouterLink v-if="isAuthenticated" to="/profile" class="flex items-center gap-2">
+            <img :src="user.avatar" :alt="user.name" class="w-8 h-8 rounded-full border border-slate-200 object-cover" />
+          </RouterLink>
+          <RouterLink v-else to="/auth" class="px-3.5 py-1.5 rounded-lg bg-brand-900 text-white text-xs font-semibold">
+            เข้าสู่ระบบ
+          </RouterLink>
         </div>
       </div>
+    </header>
 
-      <RouterLink to="/" @click="isMobileMenuOpen = false" class="font-bold text-slate-700 text-base hover:text-indigo-600">หน้าแรก</RouterLink>
-      <RouterLink to="/search" @click="isMobileMenuOpen = false" class="font-bold text-slate-700 text-base hover:text-indigo-600">ค้นหาสินค้า</RouterLink>
-      <RouterLink to="/contract" @click="isMobileMenuOpen = false" class="font-bold text-slate-700 text-base hover:text-indigo-600">สัญญาเช่า</RouterLink>
-      <RouterLink to="/help" @click="isMobileMenuOpen = false" class="font-bold text-slate-700 text-base hover:text-indigo-600">ช่วยเหลือ</RouterLink>
-      
-      <!-- เมนู Mobile ตาม Role -->
-      <RouterLink v-if="isAuthenticated && user?.role !== 'lender' && user?.role !== 'admin'" to="/lender/register" @click="isMobileMenuOpen = false" class="font-bold text-slate-700 text-base hover:text-indigo-600">สมัครผู้ให้เช่า</RouterLink>
-      <RouterLink v-if="isAuthenticated && user?.role === 'lender'" to="/lender/dashboard" @click="isMobileMenuOpen = false" class="font-bold text-indigo-600 text-base">เข้าแผงควบคุมร้านค้า</RouterLink>
-      <RouterLink v-if="isAuthenticated && user?.role === 'admin'" to="/admin/dashboard" @click="isMobileMenuOpen = false" class="font-bold text-rose-600 text-base">แผงควบคุมผู้ดูแลระบบ</RouterLink>
+    <!-- Mobile Drawer Menu -->
+    <div v-if="isMobileMenuOpen" class="md:hidden fixed inset-0 top-14 z-40">
+      <div class="absolute inset-0 bg-slate-900/40" @click="isMobileMenuOpen = false"></div>
+      <div class="relative bg-white border-b border-slate-200 shadow-xl px-5 py-5 space-y-4 max-h-[82vh] overflow-y-auto">
+        <div v-if="isAuthenticated" class="flex items-center gap-3 pb-3 border-b border-slate-100">
+          <img :src="user.avatar" :alt="user.name" class="w-11 h-11 rounded-xl border border-slate-200 object-cover" />
+          <div>
+            <p class="text-sm font-bold text-slate-900">{{ user.name }}</p>
+            <p class="text-xs font-semibold text-teal-700">{{ roleLabel }}</p>
+          </div>
+        </div>
 
-      <button v-if="isAuthenticated" @click="handleLogout" class="text-left font-bold text-rose-500 text-base pt-4 border-t border-slate-100">ออกจากระบบ</button>
+        <div class="flex flex-col space-y-2 text-sm font-semibold text-slate-700">
+          <RouterLink to="/" @click="isMobileMenuOpen = false" class="py-2">หน้าแรก</RouterLink>
+          <RouterLink to="/search" @click="isMobileMenuOpen = false" class="py-2">ค้นหาสินค้าทั้งหมด</RouterLink>
+          <RouterLink to="/contract" @click="isMobileMenuOpen = false" class="py-2">สัญญาเช่าของฉัน</RouterLink>
+          <RouterLink v-if="isAuthenticated && user.role === 'user'" to="/verify" @click="isMobileMenuOpen = false" class="py-2 text-teal-700">ยืนยันตัวตนผู้เช่า (KYC)</RouterLink>
+          <RouterLink v-if="isAuthenticated && user.role === 'user'" to="/lender/register" @click="isMobileMenuOpen = false" class="py-2 text-brand-700">สมัครเป็นผู้ให้เช่า</RouterLink>
+          <RouterLink v-if="isAuthenticated && user.role === 'lender'" to="/lender/dashboard" @click="isMobileMenuOpen = false" class="py-2 text-teal-700">หลังบ้านร้านค้า (Lender)</RouterLink>
+          <RouterLink v-if="isAuthenticated && user.role === 'admin'" to="/admin/dashboard" @click="isMobileMenuOpen = false" class="py-2 text-rose-700">หลังบ้านแอดมิน (Admin)</RouterLink>
+          <RouterLink to="/policy" @click="isMobileMenuOpen = false" class="py-2">นโยบายเว็บไซต์</RouterLink>
+          <RouterLink to="/help" @click="isMobileMenuOpen = false" class="py-2">ศูนย์ช่วยเหลือ</RouterLink>
+          <RouterLink to="/about" @click="isMobileMenuOpen = false" class="py-2">เกี่ยวกับเรา</RouterLink>
+          <button v-if="isAuthenticated" @click="handleLogout" class="text-left py-2 pt-3 border-t border-slate-100 text-rose-600">
+            ออกจากระบบ
+          </button>
+        </div>
+      </div>
     </div>
 
-    <!-- 🧱 Spacer Box ดันเนื้อหาลงมาให้พอดีกับ Header ที่ลอยอยู่ (แก้ช่องโหว่สีขาวตอนเลื่อนจอ) -->
-    <div class="h-[64px] md:h-[168px] w-full flex-shrink-0"></div>
-
-    <!-- 🌟 Main Content -->
-    <main class="flex-grow pb-24 md:pb-0 relative z-10 w-full">
-      <div v-if="isMobileMenuOpen" @click="isMobileMenuOpen = false" class="md:hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-30"></div>
-      <RouterView /> 
+    <!-- Main View -->
+    <main class="flex-grow pb-20 md:pb-0">
+      <RouterView />
     </main>
 
-    <!-- 📱 Mobile Bottom Nav -->
-    <nav class="md:hidden fixed bottom-0 w-full bg-white border-t border-slate-200 flex justify-around items-center py-2 pb-safe z-50 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
-      
-      <RouterLink to="/" class="flex flex-col items-center justify-center text-slate-500 hover:text-indigo-600 [&.router-link-exact-active]:text-indigo-600 transition-colors py-1 px-2 w-16">
-        <svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-        <span class="text-[10px] font-bold tracking-tight">หน้าแรก</span>
+    <!-- Global Footer -->
+    <SiteFooter v-if="showFooter" />
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around items-center pt-1.5 pb-safe z-40">
+      <RouterLink to="/" class="flex flex-col items-center justify-center min-w-[56px] py-1 text-slate-500 [&.router-link-exact-active]:text-teal-700">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">หน้าแรก</span>
       </RouterLink>
 
-      <RouterLink to="/search" class="flex flex-col items-center justify-center text-slate-500 hover:text-indigo-600 [&.router-link-exact-active]:text-indigo-600 transition-colors py-1 px-2 w-16">
-        <svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-        <span class="text-[10px] font-bold tracking-tight">ค้นหา</span>
+      <RouterLink to="/search" class="flex flex-col items-center justify-center min-w-[56px] py-1 text-slate-500 [&.router-link-active]:text-teal-700">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">ค้นหา</span>
       </RouterLink>
 
-      <RouterLink to="/cart" class="flex flex-col items-center justify-center text-slate-500 hover:text-indigo-600 [&.router-link-exact-active]:text-indigo-600 transition-colors py-1 px-2 w-16 relative">
-        <svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-        <span class="text-[10px] font-bold tracking-tight">ตะกร้า</span>
+      <RouterLink to="/cart" class="flex flex-col items-center justify-center min-w-[56px] py-1 text-slate-500 [&.router-link-active]:text-teal-700 relative">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
+        </svg>
+        <span v-if="cartCount > 0" class="absolute top-0 right-2 bg-teal-600 text-white text-[9px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+          {{ cartCount }}
+        </span>
+        <span class="text-[11px] font-semibold mt-0.5">ตะกร้า</span>
       </RouterLink>
 
-      <RouterLink to="/contract" class="flex flex-col items-center justify-center text-slate-500 hover:text-indigo-600 [&.router-link-exact-active]:text-indigo-600 transition-colors py-1 px-2 w-16">
-        <svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-        <span class="text-[10px] font-bold tracking-tight">สัญญา</span>
+      <RouterLink to="/contract" class="flex flex-col items-center justify-center min-w-[56px] py-1 text-slate-500 [&.router-link-active]:text-teal-700">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">สัญญา</span>
       </RouterLink>
 
-      <RouterLink :to="isAuthenticated ? '/profile' : '/auth'" class="flex flex-col items-center justify-center text-slate-500 hover:text-indigo-600 [&.router-link-exact-active]:text-indigo-600 transition-colors py-1 px-2 w-16">
-        <svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
-        <span class="text-[10px] font-bold tracking-tight">บัญชี</span>
+      <RouterLink :to="isAuthenticated ? '/profile' : '/auth'" class="flex flex-col items-center justify-center min-w-[56px] py-1 text-slate-500 [&.router-link-active]:text-teal-700">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">บัญชี</span>
       </RouterLink>
-
     </nav>
   </div>
 </template>
-
-<style>
-.pb-safe { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem); }
-</style>
